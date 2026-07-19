@@ -84,6 +84,80 @@ packages/serp-research/
 │   └── PackageServiceProvider.php
 ```
 
+## MCP-сервер
+
+MCP-сервер (`SerpResearchServer`) предоставляет инструмент `research-topic` для AI-клиентов. Работает **синхронно** — вызывает `ResearchTopicHandler` напрямую (в отличие от HTTP API, который работает через очередь).
+
+### Транспорты
+
+Зарегистрированы в `routes/ai.php`:
+
+- **stdio** (`Mcp::local('serp-research', ...)`) — для локальных клиентов (Claude Desktop, Cursor). Запуск: `php artisan mcp:start serp-research`.
+- **HTTP** (`Mcp::web('/mcp/serp-research', ...)`) — для удалённых клиентов. Эндпоинт: `POST /mcp/serp-research`.
+
+### Подключение
+
+**Claude Desktop** — `claude_desktop_config.json`:
+
+```json
+{
+    "mcpServers": {
+        "serp-research": {
+            "command": "php",
+            "args": ["/путь/к/проекту/artisan", "mcp:start", "serp-research"]
+        }
+    }
+}
+```
+
+**Docker (Sail):**
+
+```json
+{
+    "mcpServers": {
+        "serp-research": {
+            "command": "docker",
+            "args": [
+                "exec", "-i", "rag-system-laravel.test-1",
+                "php", "artisan", "mcp:start", "serp-research"
+            ]
+        }
+    }
+}
+```
+
+**Cursor** — `.cursor/mcp.json` или Settings → MCP Servers — аналогичная конфигурация.
+
+**HTTP-клиент:**
+
+```json
+{
+    "mcpServers": {
+        "serp-research": {
+            "url": "https://your-domain.com/mcp/serp-research"
+        }
+    }
+}
+```
+
+### Отладка
+
+```bash
+php artisan mcp:inspector serp-research
+```
+
+### Инструмент `research-topic`
+
+| Поле | Тип | Обязательно | Описание |
+|------|-----|-------------|----------|
+| `prompt` | string (max 2000) | да | Тема для исследования. |
+| `offer` | string (max 2000) | нет | Предложение компании. |
+| `engine` | `yandex` / `google` | нет | Поисковая система. |
+| `sub_queries_count` | integer | нет | Количество подзапросов. |
+| `results_per_sub_query` | integer | нет | Результатов на подзапрос. |
+
+Ответ — `Response::json` с `ResearchResult` (`article`, `subQueries`, `sources`). При ошибке — `Response::error`.
+
 ## Пайплайн
 
 `ResearchTopicHandler::handle()`:
