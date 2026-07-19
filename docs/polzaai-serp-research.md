@@ -2,11 +2,13 @@
 
 Пакет реализует пайплайн ресёрча по теме через SERP: **prompt -> подзапросы -> Yandex/Google (SerpApi) -> парсинг страниц -> статья**. Слои разделены по DDD/CQRS:
 
-- **Domain** — `SearchResultItem`, `PageContent`, `ResearchResult`, enum `SearchEngine` (`Yandex`, `Google`, с методом `queryParam()`), контракты `SerpSearchClient` и `PageContentFetcher`.
-- **Application** — `Commands\ResearchTopicCommand` + `Handlers\ResearchTopicHandler` (оркестрация пайплайна), `Queries\SearchSubQueryResultsQuery` (поиск по одному подзапросу), `Actions\SplitPromptIntoSubQueriesAction` (разбивка промпта на подзапросы через Polza AI) и `Actions\GenerateArticleAction` (генерация итоговой статьи через Polza AI).
+- **Domain** — `SearchResultItem`, `PageContent`, `ResearchResult`, enum `SearchEngine` (`Yandex`, `Google`, с методом `queryParam()`), enum `ResearchStatus` (`Process`, `Done`, `Fail`), модели `Research` и `ResearchResultRecord`, контракты `SerpSearchClient` и `PageContentFetcher`.
+- **Application** — `Commands\ResearchTopicCommand` + `Handlers\ResearchTopicHandler` (оркестрация пайплайна), `Jobs\ProcessResearchJob` (асинхронная обработка через очередь), `Queries\SearchSubQueryResultsQuery` (поиск по одному подзапросу), `Actions\SplitPromptIntoSubQueriesAction` (разбивка промпта на подзапросы через Polza AI) и `Actions\GenerateArticleAction` (генерация итоговой статьи через Polza AI).
 - **Infrastructure** — `SerpApiSearchClient` (реализация `SerpSearchClient` поверх [SerpApi](https://serpapi.com)), `HttpPageContentFetcher` (реализация `PageContentFetcher`: HTTP-запрос + очистка HTML до текста).
+- **Http** — `ResearchTopicController` (POST: создание задачи), `ResearchTaskController` (GET: статус задачи), `ResearchTopicRequest` (валидация).
+- **Mcp** — `SerpResearchServer` + `ResearchTopicTool` (синхронный вызов через MCP).
 
-Пакет не хранит собственных моделей: приложение получает `ResearchResult` и само решает, как сохранить статью/источники.
+Пакет хранит собственные модели (`Research`, `ResearchResultRecord`), миграции и роуты — всё регистрируется автоматически через Spatie Package Tools.
 
 ## Установка
 
@@ -24,6 +26,64 @@ php artisan polzaai-serp-research:install
 - `page_fetch_timeout` / `max_content_length` — таймаут загрузки страницы и максимальная длина распарсенного текста источника.
 - `models.split_model` / `models.generate_model` — модели Polza AI для разбивки промпта и генерации статьи (по умолчанию — `polzaai-qdrant.polza.chat_model`).
 
+Миграции (`researches`, `research_results`) загружаются автоматически — `php artisan migrate` создаёт таблицы без дополнительных действий.
+
+## Структура пакета
+
+```
+packages/serp-research/
+├── config/
+│   └── polzaai-serp-research.php
+├── database/
+│   └── migrations/
+│       ├── 2026_07_19_233900_create_researches_table.php
+│       └── 2026_07_19_233901_create_research_results_table.php
+├── routes/
+│   └── api.php                          # POST /api/v1/serp-research, GET /api/v1/serp-research/task/{id}
+├── src/
+│   ├── Application/
+│   │   ├── Actions/
+│   │   │   ├── GenerateArticleAction.php
+│   │   │   └── SplitPromptIntoSubQueriesAction.php
+│   │   ├── Commands/
+│   │   │   └── ResearchTopicCommand.php
+│   │   ├── Handlers/
+│   │   │   └── ResearchTopicHandler.php
+│   │   ├── Jobs/
+│   │   │   └── ProcessResearchJob.php
+│   │   └── Queries/
+│   │       └── SearchSubQueryResultsQuery.php
+│   ├── Domain/
+│   │   ├── Contracts/
+│   │   │   ├── PageContentFetcher.php
+│   │   │   └── SerpSearchClient.php
+│   │   ├── Enums/
+│   │   │   ├── ResearchStatus.php       # Process, Done, Fail
+│   │   │   └── SearchEngine.php         # Yandex, Google
+│   │   ├── Models/
+│   │   │   ├── Research.php
+│   │   │   └── ResearchResultRecord.php
+│   │   ├── PageContent.php
+│   │   ├── ResearchResult.php
+│   │   └── SearchResultItem.php
+│   ├── Http/
+│   │   ├── Controllers/
+│   │   │   └── Api/V1/
+│   │   │       ├── ResearchTaskController.php
+│   │   │       └── ResearchTopicController.php
+│   │   └── Requests/
+│   │       └── ResearchTopicRequest.php
+│   ├── Infrastructure/
+│   │   ├── HttpPageContentFetcher.php
+│   │   └── SerpApiSearchClient.php
+│   ├── Mcp/
+│   │   ├── Servers/
+│   │   │   └── SerpResearchServer.php
+│   │   └── Tools/
+│   │       └── ResearchTopicTool.php
+│   └── PackageServiceProvider.php
+```
+
 ## Пайплайн
 
 `ResearchTopicHandler::handle()`:
@@ -33,6 +93,20 @@ php artisan polzaai-serp-research:install
 3. Для каждой уникальной ссылки (`link`) загружает и очищает HTML до plain-текста через `HttpPageContentFetcher`; неудачные загрузки пропускаются без прерывания пайплайна.
 4. Передаёт агрегированный контекст источников, исходный промпт и опциональное поле `offer` (см. ниже) в `GenerateArticleAction::execute()` → `PolzaClient::chat()`, получая финальную статью.
 5. Возвращает `ResearchResult` (`article`, `subQueries`, `sources`).
+
+## Асинхронная обработка (очередь)
+
+HTTP API работает **асинхронно**: `ResearchTopicController` создаёт записи в БД и диспатчит `ProcessResearchJob` в очередь. Клиент поллит статус через `GET /api/v1/serp-research/task/{id}`.
+
+**`ProcessResearchJob`:**
+
+- Реализует `ShouldQueue`.
+- **tries:** 3, **backoff:** [5, 15, 30] сек, **timeout:** 300 сек.
+- Создаёт `ResearchTopicCommand` из модели `Research` и вызывает `ResearchTopicHandler::handle()`.
+- При успехе: `ResearchResultRecord.status` → `done`, заполняет `article`, `sub_queries`, `sources`.
+- При неудаче (`failed()`): `status` → `fail`, записывает `error_message`.
+
+MCP-инструмент (`ResearchTopicTool`) по-прежнему работает **синхронно** — вызывает `ResearchTopicHandler` напрямую.
 
 ## Поле `offer` (микс основного запроса с предложением компании)
 
