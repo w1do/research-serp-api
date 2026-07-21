@@ -4,6 +4,7 @@ namespace PolzaAi\SerpResearch\Http\Controllers\Api\V1;
 
 use Illuminate\Http\JsonResponse;
 use OpenApi\Attributes as OA;
+use PolzaAi\SerpResearch\Domain\Enums\ResearchProgressStage;
 use PolzaAi\SerpResearch\Domain\Enums\ResearchStatus;
 use PolzaAi\SerpResearch\Domain\Models\Research;
 use PolzaAi\SerpResearch\Http\Controllers\Controller;
@@ -29,6 +30,7 @@ class ResearchTaskController extends Controller
                         new OA\Property(property: 'title', type: 'string'),
                         new OA\Property(property: 'keywords', type: 'string', nullable: true),
                         new OA\Property(property: 'status', type: 'string', enum: ['process', 'done', 'fail']),
+                        new OA\Property(property: 'progress_stage', type: 'string', enum: ['starting', 'searching', 'writing', 'completed']),
                         new OA\Property(property: 'article', type: 'string', nullable: true),
                         new OA\Property(property: 'sub_queries', type: 'array', items: new OA\Items(type: 'string'), nullable: true),
                         new OA\Property(property: 'sources', type: 'array', items: new OA\Items(type: 'object'), nullable: true),
@@ -49,6 +51,9 @@ class ResearchTaskController extends Controller
             'title' => $research->title,
             'keywords' => $research->keywords,
             'status' => $result?->status?->value ?? ResearchStatus::Process->value,
+            'progress_stage' => $result?->status === ResearchStatus::Done
+                ? ResearchProgressStage::Completed->value
+                : ($result?->progress_stage?->value ?? ResearchProgressStage::Starting->value),
             'article' => $result?->status === ResearchStatus::Done ? $result->article : null,
             'sub_queries' => $result?->status === ResearchStatus::Done ? $result->sub_queries : null,
             'sources' => $result?->status === ResearchStatus::Done ? $result->sources : null,

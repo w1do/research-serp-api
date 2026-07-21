@@ -9,6 +9,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use PolzaAi\SerpResearch\Application\Commands\ResearchTopicCommand;
 use PolzaAi\SerpResearch\Application\Handlers\ResearchTopicHandler;
+use PolzaAi\SerpResearch\Domain\Enums\ResearchProgressStage;
 use PolzaAi\SerpResearch\Domain\Enums\ResearchStatus;
 use PolzaAi\SerpResearch\Domain\Enums\SearchEngine;
 use PolzaAi\SerpResearch\Domain\Models\Research;
@@ -31,16 +32,27 @@ class ProcessResearchJob implements ShouldQueue
 
     public function handle(ResearchTopicHandler $handler): void
     {
+        $resultRecord = $this->research->result()->firstOrFail();
+
+        $resultRecord->update([
+            'status' => ResearchStatus::Process,
+            'progress_stage' => ResearchProgressStage::Starting,
+            'error_message' => null,
+        ]);
+
         $result = $handler->handle(new ResearchTopicCommand(
             prompt: $this->research->title,
             offer: $this->research->offer,
             engine: $this->research->engine ? SearchEngine::from($this->research->engine) : null,
             subQueriesCount: $this->research->sub_queries_count,
             resultsPerSubQuery: $this->research->results_per_sub_query,
-        ));
+        ), function (ResearchProgressStage $stage) use ($resultRecord): void {
+            $resultRecord->update(['progress_stage' => $stage]);
+        });
 
-        $this->research->result()->update([
+        $resultRecord->update([
             'status' => ResearchStatus::Done,
+            'progress_stage' => ResearchProgressStage::Completed,
             'article' => $result->article,
             'sub_queries' => $result->subQueries,
             'sources' => array_map(fn ($s) => [

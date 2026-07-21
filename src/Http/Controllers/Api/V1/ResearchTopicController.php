@@ -5,6 +5,7 @@ namespace PolzaAi\SerpResearch\Http\Controllers\Api\V1;
 use Illuminate\Http\JsonResponse;
 use OpenApi\Attributes as OA;
 use PolzaAi\SerpResearch\Application\Jobs\ProcessResearchJob;
+use PolzaAi\SerpResearch\Domain\Enums\ResearchProgressStage;
 use PolzaAi\SerpResearch\Domain\Enums\ResearchStatus;
 use PolzaAi\SerpResearch\Domain\Models\Research;
 use PolzaAi\SerpResearch\Domain\Models\ResearchResultRecord;
@@ -43,6 +44,7 @@ class ResearchTopicController extends Controller
                         new OA\Property(property: 'title', type: 'string'),
                         new OA\Property(property: 'keywords', type: 'string', nullable: true),
                         new OA\Property(property: 'status', type: 'string', example: 'process'),
+                        new OA\Property(property: 'progress_stage', type: 'string', example: 'starting'),
                     ]
                 )
             ),
@@ -75,6 +77,7 @@ class ResearchTopicController extends Controller
         ResearchResultRecord::create([
             'research_id' => $research->id,
             'status' => ResearchStatus::Process,
+            'progress_stage' => ResearchProgressStage::Starting,
         ]);
 
         ProcessResearchJob::dispatch($research);
@@ -84,6 +87,7 @@ class ResearchTopicController extends Controller
             'title' => $research->title,
             'keywords' => $research->keywords,
             'status' => ResearchStatus::Process->value,
+            'progress_stage' => ResearchProgressStage::Starting->value,
         ], 201);
     }
 }

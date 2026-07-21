@@ -6,6 +6,7 @@ use PolzaAi\SerpResearch\Application\Commands\ResearchTopicCommand;
 use PolzaAi\SerpResearch\Application\Handlers\ResearchTopicHandler;
 use PolzaAi\SerpResearch\Application\Queries\SearchSubQueryResultsQuery;
 use PolzaAi\SerpResearch\Domain\Contracts\PageContentFetcher;
+use PolzaAi\SerpResearch\Domain\Enums\ResearchProgressStage;
 use PolzaAi\SerpResearch\Domain\Enums\SearchEngine;
 use PolzaAi\SerpResearch\Domain\PageContent;
 use PolzaAi\SerpResearch\Domain\SearchResultItem;
@@ -49,17 +50,25 @@ it('orchestrates the full pipeline and deduplicates sources found by multiple su
 
     $handler = new ResearchTopicHandler($splitAction, $searchQuery, $pageContentFetcher, $generateArticleAction);
 
+    $reportedStages = [];
+
     $result = $handler->handle(new ResearchTopicCommand(
         prompt: 'сколько стоит создать сайт',
         engine: SearchEngine::Yandex,
         subQueriesCount: 2,
         resultsPerSubQuery: 5,
-    ));
+    ), function (ResearchProgressStage $stage) use (&$reportedStages): void {
+        $reportedStages[] = $stage;
+    });
 
     expect($result->article)->toBe('Готовая статья.')
         ->and($result->subQueries)->toBe(['из чего складывается цена сайта', 'цена разработки'])
         ->and($result->sources)->toHaveCount(2)
-        ->and(array_column($result->sources, 'link'))->toBe(['https://example.com/1', 'https://example.com/2']);
+        ->and(array_column($result->sources, 'link'))->toBe(['https://example.com/1', 'https://example.com/2'])
+        ->and($reportedStages)->toBe([
+            ResearchProgressStage::Searching,
+            ResearchProgressStage::Writing,
+        ]);
 });
 
 it('falls back to the configured defaults when the command omits engine/count overrides', function () {
